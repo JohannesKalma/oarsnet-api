@@ -3,7 +3,7 @@ import createError from 'http-errors';
 import 'dotenv-flow/config';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url'; // 👈 Added pathToFileURL
 import morgan from "morgan";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,10 +13,10 @@ const app = express();
 app.use(morgan('dev'));
 const PORT = process.env.PORT || 3335;
 
-import { cache } from './lib/cacheManager.js';
-
 import { initializeCache } from './lib/initCache.js';
 await initializeCache();
+
+const registeredEndpoints = [];
 
 const autoloadRoutes = async () => {
     const routesPath = path.join(__dirname, 'routes');
@@ -26,9 +26,7 @@ const autoloadRoutes = async () => {
         if (file.endsWith('.js')) {
             const filePath = path.join(routesPath, file);
 
-            // Dynamic import requires a file:// URL on Windows, pathToFileURL handles this safely
-            const fileUrl = new URL(`file://${filePath}`);
-
+            const fileUrl = pathToFileURL(filePath).href;
             // Dynamically import the module
             const module = await import(fileUrl);
 
@@ -39,6 +37,22 @@ const autoloadRoutes = async () => {
             const routePath = `/${routeName}`;
 
             app.use(routePath, route);
+
+            // 📍 Extract endpoints cleanly before Express 5 wraps them
+            if (route && route.stack) {
+                route.stack.forEach((layer) => {
+                    if (layer.route) {
+                        const methods = Object.keys(layer.route.methods).map((m) => m.toUpperCase());
+                        const subPath = layer.route.path === '/' ? '' : layer.route.path;
+
+                        registeredEndpoints.push({
+                            methods: methods,
+                            path: `${routePath}${subPath}`
+                        });
+                    }
+                });
+            }
+
             console.log(`Loaded route: ${routePath} -> routes/${file}`);
         }
     }
@@ -46,8 +60,24 @@ const autoloadRoutes = async () => {
 
 await autoloadRoutes();
 
+// 📍 Endpoint route
+app.get('/routes', (req, res) => {
+
+    // Catch /routes itself and /
+    const allRoutes = [
+        ...registeredEndpoints,
+        { methods: ['GET'], path: '/routes' },
+        { methods: ['GET'], path: '/' }
+    ];
+
+    res.json({
+        total: allRoutes.length,
+        endpoints: allRoutes
+    });
+
+});
+
 import index from './routes/index.js';
-import { error } from 'console';
 app.use('/', index)
 
 // -----------------------------------------
