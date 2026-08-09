@@ -1,10 +1,12 @@
 import express from 'express';
 import createError from 'http-errors';
 import 'dotenv-flow/config';
-import fs from 'fs/promises'; // 👈 Use promise-based fs for async readdir
+import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import morgan from 'morgan';
+import pino from 'pino';
+import {logger} from './lib/logger.js';
 
 // Static Imports at the top
 import indexRoutes from './routes/index.js';
@@ -16,9 +18,17 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3335;
 
+// 2. Create a custom stream bridge for Morgan
+const morganStream = {
+  write: (message) => {
+    // Pipe Morgan lines into Pino's info level (trim trailing newlines)
+    logger.info(message.trim());
+  }
+};
+
 // Global Middlewares
-app.use(morgan('combined')); // Logging middleware
-app.use(express.json()); // 👈 Added standard body parser
+app.use(morgan('combined', { stream: morganStream })); // Logging middleware
+app.use(express.json()); // Added standard body parser
 app.use(express.urlencoded({ extended: true }));
 
 await initializeCache();
@@ -62,7 +72,7 @@ const autoloadRoutes = async () => {
       app.use(routePath, route);
       extractRoutesFromRouter(route, routePath);
 
-      console.log(`Loaded route: ${routePath} -> routes/${file}`);
+      logger.info(`Loaded route: ${routePath} -> routes/${file}`);
     }
   }
 };
@@ -97,7 +107,7 @@ app.use((req, res, next) => {
 
 // Global Error Handler
 app.use((err, req, res, next) => {
-  console.error(`[ERROR] Status: ${err.status || 500} - ${err.message}`);
+  logger.error(`[ERROR] Status: ${err.status || 500} - ${err.message}`);
 
   const statusCode = err.status || 500;
   res.status(statusCode);
@@ -109,6 +119,6 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`);
-  console.log(`View endpoints at http://localhost:${PORT}/routes`);
+  logger.info(`Server running at http://localhost:${PORT}`);
+  logger.info(`View endpoints at http://localhost:${PORT}/routes`);
 });
